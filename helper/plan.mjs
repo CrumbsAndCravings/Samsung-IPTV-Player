@@ -151,8 +151,8 @@ export function ffmpegArgs({ url, start, video, encoder, probe, previews = null,
   if (start > 0) args.push("-ss", String(start));
   // With the picture kept, the pictures for choosing a jump come from keyframes only
   // (one every few seconds), so FFmpeg doesn't decode the whole film just for them:
-  // about a seventeenth of the work, which keeps a Raspberry Pi up with a 4K film. A
-  // converted picture is decoded in full anyway.
+  // about a seventeenth of the work, though still too much for a Raspberry Pi 3 with a
+  // 4K film (keyframePicturesKeepUp). A converted picture is decoded in full anyway.
   const keyframes = !!previews && video !== "convert" && !!probe && !!probe.video;
   if (keyframes) args.push("-skip_frame:v", "nokey");
   // "V" leaves out cover pictures, which some files carry as a second video stream.
@@ -445,6 +445,22 @@ export function phoneKeeps(video, hevc) {
   if (video.codec === "h264") return PHONE_H264.indexOf(profile) >= 0 && /^(yuvj?420p)?$/.test(pixels);
   if (video.codec === "hevc") return !!hevc && PHONE_HEVC.indexOf(profile) >= 0 && /^(yuv420p|yuv420p10le)?$/.test(pixels) && !video.dvOnly;
   return false;
+}
+
+// Whether this computer makes the pictures for choosing a jump from a kept picture as
+// fast as the film plays. They come from decoding the film's keyframes, in the same
+// FFmpeg as the stream, so when that's slow the stream itself falls behind: a Raspberry
+// Pi 3 B+ made the TV's stream of a 4K film (HEVC, 65 Mbit/s, which the TV needs as fast
+// as that) at 44 Mbit/s with the pictures and at 146 Mbit/s without. So on a Raspberry
+// Pi older than the 4 (`model` as smallComputer in where.mjs gives it), a picture bigger
+// than HD goes without them; HD keyframes are a quarter of the work. A converted picture
+// is decoded in full anyway, so it always has them.
+const OLD_PI = /raspberry pi (zero|model [ab]\b|[123] |compute module [13]\b)/i;
+
+export function keyframePicturesKeepUp(video, model) {
+  if (!video) return false;
+  if (!OLD_PI.test(String(model || ""))) return true;
+  return !(video.width > 1920 || video.height > 1088);
 }
 
 // Where the pieces of a kept picture start, in the film's seconds (`keyframes` too, in

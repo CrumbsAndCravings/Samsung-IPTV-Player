@@ -64,6 +64,7 @@ export const PREVIEW_SECONDS: number;
 export const SEEK_PAST: number;
 export const KEPT_OFFSET: number;
 export function phoneKeeps(video: ProbeResult["video"], hevc: boolean): boolean;
+export function keyframePicturesKeepUp(video: ProbeResult["video"], model: string): boolean;
 export function keptPieces(keyframes: number[], duration: number, seconds?: number): number[];
 export function keptPreroll(keyframes: number[], starts: number[], n: number): number;
 export function keptPieceName(n: number): string;

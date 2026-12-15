@@ -98,6 +98,7 @@ import {
   keptPieces,
   keptPlaylist,
   keptPreroll,
+  keyframePicturesKeepUp,
   mergeVtt,
   movieHash,
   parseProbe,
@@ -128,7 +129,7 @@ import { mkvCuesLength, mkvCueTimes, mkvSeekHeadCues, mkvStart } from "./mkv.mjs
 import { HEAD_BYTES, parseRange, SourceFiles, TAIL_BYTES } from "./source.mjs";
 import { lanAddress, smallComputer, tailscaleAddress } from "./where.mjs";
 
-const VERSION = "1.10";
+const VERSION = "1.11";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const personalPath = process.env.ARANPLUS_PERSONAL || path.join(root, "personal.json");
 const DEFAULT_PORT = 8090;
@@ -552,6 +553,13 @@ function previewsFor(q) {
   return { every: VOD_SECONDS, prefix: "/v1/preview/" + q.kind + "/" + encodeURIComponent(q.id) + "/p" };
 }
 
+// Whether a stream of this file gets pictures for choosing a jump: always with the
+// picture converted; with it kept, unless this computer can't decode the keyframes as
+// fast as the film plays (a 4K film on a Raspberry Pi 3; plan.mjs, keyframePicturesKeepUp).
+function picturesFit(described, video) {
+  return !!described.video && (video === "convert" || keyframePicturesKeepUp(described.video, small));
+}
+
 let streamRuns = 0;
 let lastStream = null; // { kind, id, start, file } of the TV's latest stream
 
@@ -577,7 +585,7 @@ async function stream(req, res, q) {
   if (res.destroyed) return;
   // Pictures that can't be repackaged are converted whatever the TV asked for.
   const video = q.video === "convert" || described.videoPlan === "convert" ? "convert" : "copy";
-  const previews = q.previews && described.video ? { dir: previewDir(q), atomic: atomicPictures } : null;
+  const previews = q.previews && picturesFit(described, video) ? { dir: previewDir(q), atomic: atomicPictures } : null;
   if (previews) keepPreviews(previews.dir);
   // Where FFmpeg notes the first frame's time (/v1/started): a new file each run, the
   // last run's kept until then.
@@ -587,7 +595,8 @@ async function stream(req, res, q) {
   const args = ffmpegArgs({ url: sourceUrl(q), start: q.start, video, encoder, probe: described, previews, startFile });
   await takeSlot(sourceFile(q).key);
   if (res.destroyed) return;
-  say(`Playing ${q.kind} ${q.id}.${q.ext} from ${clock(q.start)}: ${describePlan(described, video)}`);
+  const noPictures = q.previews && !previews ? "; no pictures for choosing a jump, which this computer can't make as fast as a 4K film plays" : "";
+  say(`Playing ${q.kind} ${q.id}.${q.ext} from ${clock(q.start)}: ${describePlan(described, video)}${noPictures}`);
   const tally = startTally();
   const child = spawn(ffmpeg.path, args, { windowsHide: true });
   active = child;
@@ -1303,6 +1312,8 @@ async function startVod(q, address) {
       audioTrack,
       start,
       kept, // the picture as it is: pieces from the file's keyframes, in MP4
+      // Pictures for choosing a jump, unless kept keyframes are too slow to decode here.
+      pictures: picturesFit(described, kept ? "copy" : "convert"),
       starts: plan.starts || null, // where each piece starts, when kept
       keyframes: plan.keyframes || null,
       count: kept ? plan.starts.length : vodPieces(described.duration),
@@ -1361,8 +1372,9 @@ async function startVod(q, address) {
     audio: described.audio.map((a) => ({ codec: a.codec, channels: a.channels, language: a.language, title: a.title || "" })),
     subtitles,
     // A picture for every ten seconds once FFmpeg has made it: <prefix><5-digit n>.jpg,
-    // or all the new ones at once (list, then bundle; see "Pictures in one file").
-    previews: { every: PREVIEW_SECONDS, prefix: base + "p", list: base + "previews.json", bundle: base + "previews.bif" },
+    // or all the new ones at once (list, then bundle; see "Pictures in one file"). None
+    // when this computer can't make them in time (picturesFit).
+    previews: session.pictures ? { every: PREVIEW_SECONDS, prefix: base + "p", list: base + "previews.json", bundle: base + "previews.bif" } : null,
     ...forTv(q, described),
   };
 }
@@ -1464,7 +1476,7 @@ async function startVodRun(session, n) {
         dir: run.dir,
         audioTrack: session.audioTrack,
         subtitles: session.q.subs,
-        previews: true,
+        previews: session.pictures,
         atomic: atomicPictures,
         userAgent: ffmpegAgent,
       })
@@ -2037,8 +2049,10 @@ const server = http.createServer((req, res) => {
     // With hash=1, read from the start and end the helper keeps once it's described.
     return info(q).then(
       async (described) => {
-        // Where the pictures for choosing a jump will be (with previews=1 on the stream).
-        const answer = described.video ? { ...described, previews: previewsFor(q) } : described;
+        // Where the pictures for choosing a jump will be (with previews=1 on the stream),
+        // or none when this computer can't make them in time, so the TV shows just the
+        // time.
+        const answer = described.video ? { ...described, previews: picturesFit(described, described.videoPlan === "convert" ? "convert" : "copy") ? previewsFor(q) : null } : described;
         sendJson(res, 200, q.hash ? { ...answer, hash: (await fileHash(q)).hash } : answer);
       },
       (err) => {

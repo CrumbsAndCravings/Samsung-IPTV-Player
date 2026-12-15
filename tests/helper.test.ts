@@ -20,6 +20,7 @@ import {
   keptPieces,
   keptPlaylist,
   keptPreroll,
+  keyframePicturesKeepUp,
   mergeVtt,
   movieHash,
   parseProbe,
@@ -129,6 +130,27 @@ describe("the helper", () => {
     expect(phoneKeeps(null, true)).toBe(false);
     // An unknown profile is tried (the app asks for a conversion if it doesn't play).
     expect(phoneKeeps(video("h264", "", ""), true)).toBe(true);
+  });
+
+  it("skips the jump pictures of a kept 4K picture on a Raspberry Pi older than the 4", () => {
+    const picture = (width: number, height: number) => ({ codec: "hevc", width, height, profile: "Main 10", pixels: "yuv420p10le", dvOnly: false });
+    const uhd = picture(3840, 2160);
+    const pi3 = "Raspberry Pi 3 Model B Plus Rev 1.3";
+    // On a Pi 3 B+, Oppenheimer's 4K stream came at 44 Mbit/s with them, 146 without.
+    expect(keyframePicturesKeepUp(uhd, pi3)).toBe(false);
+    expect(keyframePicturesKeepUp(picture(3840, 1600), pi3)).toBe(false);
+    for (const model of ["Raspberry Pi 2 Model B Rev 1.1", "Raspberry Pi Model B Plus Rev 1.2", "Raspberry Pi Zero 2 W Rev 1.0", "Raspberry Pi Compute Module 3 Plus Rev 1.0"]) {
+      expect(keyframePicturesKeepUp(uhd, model)).toBe(false);
+    }
+    // HD keyframes are a quarter of the work, so they keep theirs (1088 lines is HD too).
+    expect(keyframePicturesKeepUp(picture(1920, 1080), pi3)).toBe(true);
+    expect(keyframePicturesKeepUp(picture(1920, 1088), pi3)).toBe(true);
+    expect(keyframePicturesKeepUp(picture(1920, 800), pi3)).toBe(true);
+    // A Pi 4 or 5, another small computer, and a PC keep them for 4K too.
+    for (const model of ["Raspberry Pi 4 Model B Rev 1.4", "Raspberry Pi 400 Rev 1.0", "Raspberry Pi 5 Model B Rev 1.0", "Raspberry Pi Compute Module 4 Rev 1.0", "a small ARM computer", ""]) {
+      expect(keyframePicturesKeepUp(uhd, model)).toBe(true);
+    }
+    expect(keyframePicturesKeepUp(null, "")).toBe(false);
   });
 
   it("cuts a kept picture at the file's own keyframes, about six seconds apart", () => {
